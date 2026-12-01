@@ -1,5 +1,6 @@
 "use client";
 
+import { ENTIDAD } from "@/config/matriz";
 import { formatoMoneda, formatoPorcentaje, type Oferta, type Resultado as R } from "@/lib/calculos";
 
 function Dato({ etiqueta, valor }: { etiqueta: string; valor: string }) {
@@ -32,12 +33,13 @@ export default function Resultado({ r }: { r: R }) {
             <p className="ic-categoria__perfil">{categoria.perfil}</p>
             <p className="ic-categoria__rango">
               <span className="ic-badge ic-badge--info">Rango {categoria.rangoIngreso}</span>
-              <span>Ingreso neto {formatoMoneda(r.ingreso.neto)}</span>
+              <span>Ingreso {r.ingresoBase} {formatoMoneda(r.ingresoCalculo)}</span>
             </p>
           </>
         ) : (
           <p className="ic-categoria__rango">
-            Sin categoría: ningún producto a {plazo} meses cubre un ingreso neto de {formatoMoneda(r.ingreso.neto)}.
+            Sin categoría: ningún producto a {plazo} meses cubre un ingreso {r.ingresoBase} de{" "}
+            {formatoMoneda(r.ingresoCalculo)}.
           </p>
         )}
       </section>
@@ -52,15 +54,17 @@ export default function Resultado({ r }: { r: R }) {
             {rangoScore(sugerida) && <> · {rangoScore(sugerida)}</>}
           </p>
           <p className="ic-hero-stat__label ic-mt-4">Cuota mensual</p>
-          <p className="ic-hero-stat__value">{formatoMoneda(sugerida.cuotaMensual)}</p>
+          {/* En los tipos que calculan la cuota inicial (PV), esa es la cuota mensual. */}
+          <p className="ic-hero-stat__value">{formatoMoneda(r.cuotaInicial ?? sugerida.cuotaMensual)}</p>
         </div>
       ) : (
         <div role="alert" className="ic-alert ic-alert--warning">
           <p className="ic-alert__title">No hay un producto para ofrecer con estos datos.</p>
           {r.alternativas.length ? (
             <p>
-              Hay productos para este ingreso y plazo, pero ninguno cubre el monto pedido. Revisa los motivos abajo o
-              baja el monto al máximo sugerido.
+              {r.montoIngresado
+                ? "Hay productos para este ingreso y plazo, pero ninguno cubre el monto pedido. Revisa los motivos abajo o baja el monto al máximo sugerido."
+                : "Hay productos para este ingreso y plazo, pero ninguno se puede ofrecer. Revisa los motivos abajo o prueba con otro plazo."}
             </p>
           ) : (
             <p>Prueba con otro plazo o revisa el ingreso bruto.</p>
@@ -69,17 +73,24 @@ export default function Resultado({ r }: { r: R }) {
       )}
 
       <dl className="ic-stats">
-        <Dato etiqueta="Monto cliente" valor={formatoMoneda(r.solicitud.montoCliente)} />
+        <Dato etiqueta="Monto cliente" valor={formatoMoneda(r.montoCliente)} />
         <Dato etiqueta="Saldo actual" valor={formatoMoneda(r.solicitud.saldoActual)} />
         <Dato etiqueta="A entregar" valor={formatoMoneda(r.montoAEntregar)} />
+        {r.letraMaxima !== null && (
+          <Dato
+            etiqueta={`Letra máxima (entidad ${ENTIDAD.find((e) => e.id === r.solicitud.entidad)?.etiqueta.toLowerCase() ?? ""})`}
+            valor={formatoMoneda(r.letraMaxima)}
+          />
+        )}
       </dl>
 
       {sugerida && (
         <dl className="ic-stats">
-          <Dato etiqueta="Cuota / ingreso neto" valor={formatoPorcentaje(sugerida.relacionCuotaIngreso)} />
+          <Dato etiqueta={`Cuota / ingreso ${r.ingresoBase}`} valor={formatoPorcentaje(sugerida.relacionCuotaIngreso)} />
           <Dato etiqueta="Monto máx. sugerido" valor={formatoMoneda(sugerida.montoMaximoSugerido)} />
-          <Dato etiqueta="Total a pagar" valor={formatoMoneda(sugerida.totalAPagar)} />
-        </dl>
+          <Dato etiqueta="Máx. total permitido" valor={formatoMoneda(sugerida.producto.montoMaximo)} />
+          {/* Total a pagar = saldo pagaré en los tipos que lo calculan (PV, DD); si no, cuota × plazo. */}
+          <Dato etiqueta="Total a pagar" valor={formatoMoneda(r.saldoPagare ?? sugerida.totalAPagar)} />        </dl>
       )}
 
       {/* ---- Otras opciones del mismo rango y plazo ---- */}
@@ -94,6 +105,7 @@ export default function Resultado({ r }: { r: R }) {
                 <tr>
                   <th>Producto</th>
                   <th className="ic-table__num">Tasa</th>
+                  {!r.montoIngresado && <th className="ic-table__num">Monto</th>}
                   <th className="ic-table__num">Cuota</th>
                   <th className="ic-table__num">Máx. sugerido</th>
                 </tr>
@@ -109,6 +121,7 @@ export default function Resultado({ r }: { r: R }) {
                       ))}
                     </td>
                     <td className="ic-table__num">{formatoPorcentaje(o.producto.tasaAnual, 2)}</td>
+                    {!r.montoIngresado && <td className="ic-table__num">{formatoMoneda(o.montoCliente)}</td>}
                     <td className="ic-table__num">{formatoMoneda(o.cuotaMensual)}</td>
                     <td className="ic-table__num">{formatoMoneda(o.montoMaximoSugerido)}</td>
                   </tr>

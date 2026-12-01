@@ -33,6 +33,8 @@ export type Producto = {
   etiqueta: string;
   /** Nombre del perfil al que pertenece (tabla `perfil`). */
   perfil: string;
+  /** Multiplicador del perfil (`perfil.multiplicador`): monto cliente = ingreso neto × multiplicador. */
+  multiplicador: number;
   /** Rango de ingreso neto mensual del producto (tabla `rango_ingreso`), extremos incluidos. */
   ingresoMinimo: number;
   /** null = "en adelante". */
@@ -67,6 +69,31 @@ export const PROMOTOR_INDEPENDIENTE = [
 ] as const;
 
 export type PromotorIndependiente = (typeof PROMOTOR_INDEPENDIENTE)[number]["id"];
+
+/**
+ * ¿El cliente es jubilado? Sí / No. Separa los productos de jubilados (los que llevan
+ * "Jubilado" en el nombre del producto o del perfil) de los demás.
+ */
+export const JUBILADO = [
+  { id: "si", etiqueta: "Sí" },
+  { id: "no", etiqueta: "No" },
+] as const;
+
+export type Jubilado = (typeof JUBILADO)[number]["id"];
+
+/** Entidad donde trabaja el cliente (DD): pública o privada. El % de letra máxima está en dd.ts. */
+export const ENTIDAD = [
+  { id: "publica", etiqueta: "Pública" },
+  { id: "privada", etiqueta: "Privada" },
+] as const;
+
+export type Entidad = (typeof ENTIDAD)[number]["id"];
+
+/** Costo de notaría (en la moneda configurada). Común a todos los tipos de cotización. */
+export const COSTO_NOTARIA = 4;
+
+/** ITBMS (7 %): se aplica a la comisión del promotor + la comisión Instacredit. Común a todos los tipos. */
+export const TASA_ITBMS = 0.07;
 
 export const UMBRALES = {
   /**

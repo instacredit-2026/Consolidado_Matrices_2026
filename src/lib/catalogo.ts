@@ -19,7 +19,7 @@ type FilaProducto = {
   nivel_endeudamiento: number | null;
   score_min: number | null;
   score_max: number | null;
-  perfil: { nombre: string; tipo_cotizacion: string };
+  perfil: { nombre: string; tipo_cotizacion: string; multiplicador: number };
   rango_ingreso: { minimo: number; maximo: number | null; etiqueta_original: string };
 };
 
@@ -53,7 +53,7 @@ export async function cargarProductos(tipo: CodigoTipoCotizacion): Promise<Produ
     .from("producto_credito")
     .select(
       "id, nombre, plazo, tasa, monto_al_cliente, monto_pagare, comision_desembolso, seguro, " +
-        "nivel_endeudamiento, score_min, score_max, perfil!inner(nombre, tipo_cotizacion), " +
+        "nivel_endeudamiento, score_min, score_max, perfil!inner(nombre, tipo_cotizacion, multiplicador), " +
         "rango_ingreso!inner(minimo, maximo, etiqueta_original)",
     )
     .eq("perfil.tipo_cotizacion", tipo)
@@ -63,6 +63,7 @@ export async function cargarProductos(tipo: CodigoTipoCotizacion): Promise<Produ
     id: String(f.id),
     etiqueta: f.nombre,
     perfil: f.perfil.nombre,
+    multiplicador: Number(f.perfil.multiplicador),
     ingresoMinimo: Number(f.rango_ingreso.minimo),
     ingresoMaximo: numONulo(f.rango_ingreso.maximo),
     rangoIngreso: f.rango_ingreso.etiqueta_original,

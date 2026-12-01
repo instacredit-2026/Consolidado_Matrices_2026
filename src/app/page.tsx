@@ -10,15 +10,18 @@ import Resultado from "@/components/Resultado";
 import SelectorTipoCotizacion from "@/components/SelectorTipoCotizacion";
 import type { CodigoTipoCotizacion, Producto, TipoCotizacion } from "@/config/matriz";
 import { cargarProductos, cargarTiposCotizacion } from "@/lib/catalogo";
-import type { Resultado as R, Solicitud } from "@/lib/calculos";
+import { hayProductosJubilado, type Resultado as R, type Solicitud } from "@/lib/calculos";
 import { calcular, reglasDe, validar } from "@/lib/cotizaciones";
 
 const INICIAL: DatosFormulario = {
   plazo: "",
   promotor: "",
+  jubilado: "",
   ingresoBruto: "",
   saldoActual: "",
   montoCliente: "",
+  comisionEmpresa: "",
+  entidad: "",
 };
 
 /** Por debajo de este ancho el resultado queda debajo del formulario. */
@@ -29,9 +32,13 @@ const aSolicitud = (d: DatosFormulario, productos: Producto[], tipo: CodigoTipoC
   plazo: d.plazo ? Number(d.plazo) : null,
   productos,
   promotorIndependiente: d.promotor || null,
+  jubilado: d.jubilado || null,
   ingresoBruto: Number(d.ingresoBruto),
   saldoActual: Number(d.saldoActual || 0),
   montoCliente: Number(d.montoCliente),
+  // El usuario escribe el % como entero (10 = 10 %); se guarda como decimal (0.1).
+  comisionEmpresa: d.comisionEmpresa.trim() === "" ? null : Number(d.comisionEmpresa) / 100,
+  entidad: d.entidad || null,
 });
 
 const mensajeError = (e: unknown) =>
@@ -108,11 +115,39 @@ function Evaluacion() {
   // Tras el primer intento, la validación se recalcula en cada cambio (en línea).
   const errores = intentado ? validar(aSolicitud(datos, listaProductos, tipo)) : [];
 
-  // Plazo, promotor, ingreso bruto y monto cliente (el saldo actual es opcional; el neto se calcula)
-  const totalCampos = 4;
+  // Solo algunos tipos (PYME) piden el monto; en los demás se calcula con el neto y el plazo.
+  const reglas = reglasDe(tipo ?? "");
+  const montoIngresado = Boolean(reglas.montoIngresado);
+  // "Jubilado" solo se pregunta si el tipo tiene productos de jubilados.
+  const preguntaJubilado = hayProductosJubilado(listaProductos);
+
+  // Vista previa en el formulario: con el ingreso y el plazo ya se sabe el producto sugerido
+  // y, salvo en PYME, el monto cliente calculado.
+  let previa: R | null = null;
+  if (
+    Number(datos.ingresoBruto) > 0 &&
+    datos.plazo &&
+    (!preguntaJubilado || datos.jubilado) &&
+    productos.estado === "listo"
+  ) {
+    try {
+      previa = calcular(aSolicitud(datos, listaProductos, tipo));
+    } catch {
+      previa = null;
+    }
+  }
+
+  // Plazo, promotor, ingreso bruto y, según el tipo, jubilado y monto cliente (el saldo es opcional; el neto se calcula)
+  const pideEmpresa = Boolean(reglas.pideEmpresa);
+  const totalCampos = 3 + Number(montoIngresado) + Number(preguntaJubilado) + 2 * Number(pideEmpresa);
   const completados =
-    [datos.plazo, datos.promotor].filter(Boolean).length +
-    [datos.ingresoBruto, datos.montoCliente].filter((v) => Number(v) > 0).length;
+    [
+      datos.plazo,
+      datos.promotor,
+      ...(preguntaJubilado ? [datos.jubilado] : []),
+      ...(pideEmpresa ? [datos.comisionEmpresa.trim(), datos.entidad] : []),
+    ].filter(Boolean).length +
+    [datos.ingresoBruto, ...(montoIngresado ? [datos.montoCliente] : [])].filter((v) => Number(v) > 0).length;
 
   const cambiar = (d: DatosFormulario) => {
     setDatos(d);
@@ -215,8 +250,13 @@ function Evaluacion() {
             <Formulario
               datos={datos}
               productos={productos}
-              calcularNeto={reglasDe(tipo ?? "").ingresoNeto}
-              plazosFijos={reglasDe(tipo ?? "").plazos}
+              calcularNeto={reglas.ingresoNeto}
+              plazosFijos={reglas.plazos}
+              montoIngresado={montoIngresado}
+              preguntaJubilado={preguntaJubilado}
+              ingresoBase={reglas.ingresoBase ?? "neto"}
+              pideEmpresa={pideEmpresa}
+              previa={previa}
               onReintentarProductos={() => setRecargaProductos((n) => n + 1)}
               onChange={cambiar} onCalcular={onCalcular} onLimpiar={limpiar} errores={errores} />
           </div>

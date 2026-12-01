@@ -10,24 +10,29 @@
  * del cliente cuyo rango de ingreso neto contiene su neto. Cada uno se evalúa
  * con el monto cliente; se sugiere el mejor que se pueda ofrecer (ver `ordenarOfertas`).
  */
-import { UMBRALES, type Producto } from "@/config/matriz";
+import { COSTO_NOTARIA, TASA_ITBMS, UMBRALES, type Producto } from "@/config/matriz";
 import {
   cuotaMensual,
   enRangoIngreso,
+  esProductoJubilado,
   formatoMoneda,
+  hayProductosJubilado,
   formatoPorcentaje,
   montoParaCuota,
   type Oferta,
   type Resultado,
   type Solicitud,
+  type IngresoBase,
+  type Subtotal,
 } from "@/lib/calculos";
 import { ingresoNetoPanama, type CalculoIngresoNeto } from "./ingresoNeto";
 
 /** Valores numéricos que cada tipo puede ajustar. */
 export type ParametrosCotizacion = {
   /**
-   * Relación cuota / ingreso neto aceptable (0.40 = 40 %): un producto cuya cuota
-   * la supere no se sugiere, y define el monto máximo sugerido.
+   * Relación cuota / ingreso neto aceptable (0.40 = 40 %) de respaldo: cada producto usa su
+   * `nivelEndeudamiento` (Supabase) y solo si no lo trae se usa este valor. Un producto cuya
+   * cuota supere su límite no se sugiere, y el límite define el monto máximo sugerido.
    */
   relacionCuotaMax: number;
 };
@@ -42,6 +47,18 @@ export type ReglasCotizacion = {
   ingresoNeto: CalculoIngresoNeto;
   /** Plazos fijos (meses) del select "Plazo". Si falta, salen de los productos de Supabase. */
   plazos?: number[];
+  /**
+   * true = el usuario escribe el "Monto cliente" (PYME). Si falta, el monto se calcula por
+   * producto: ingreso neto × multiplicador del perfil.
+   */
+  montoIngresado?: boolean;
+  /**
+   * Ingreso con que se hacen los cálculos (rango de ingreso, monto cliente, cuota / ingreso,
+   * máximo sugerido). Por defecto "neto"; DD usa "bruto".
+   */
+  ingresoBase?: IngresoBase;
+  /** true = el formulario pide "% comisión empresa" y "Entidad" (DD). */
+  pideEmpresa?: boolean;
   validar: (s: Solicitud) => string[];
   calcular: (s: Solicitud) => Resultado;
 };
@@ -56,12 +73,14 @@ export const PARAMETROS_BASE: ParametrosCotizacion = {
 // ---------------------------------------------------------------
 
 /** Errores de validación comunes a todos los tipos (vacía si todo está bien). */
-export function validarBase(s: Solicitud): string[] {
+export function validarBase(s: Solicitud, montoIngresado = false): string[] {
   const errores: string[] = [];
   if (!s.plazo) errores.push('Selecciona una opción en "Plazo".');
   if (!s.promotorIndependiente) errores.push('Selecciona una opción en "Promotor independiente".');
+  if (!s.jubilado && hayProductosJubilado(s.productos)) errores.push('Selecciona una opción en "Jubilado".');
   if (!(s.ingresoBruto > 0)) errores.push("El ingreso bruto debe ser mayor que 0.");
   if (!(s.saldoActual >= 0)) errores.push("El saldo actual no puede ser negativo.");
+  if (!montoIngresado) return errores; // el monto se calcula: no hay nada más que revisar
   if (!(s.montoCliente > 0)) errores.push("El monto cliente debe ser mayor que 0.");
   else if (s.saldoActual > 0 && s.montoCliente < s.saldoActual)
     errores.push("El monto cliente debe cubrir al menos el saldo actual.");
@@ -72,32 +91,69 @@ export function validarBase(s: Solicitud): string[] {
 // Pasos del cálculo (reutilizables desde cada tipo)
 // ---------------------------------------------------------------
 
-/** Productos del plazo pedido cuyo rango de ingreso neto contiene el neto del cliente. */
-export function productosElegibles(productos: Producto[], neto: number, plazo: number): Producto[] {
-  return productos.filter((p) => p.plazoMeses === plazo && enRangoIngreso(neto, p));
+/**
+ * Productos del plazo pedido cuyo rango de ingreso neto contiene el neto del cliente.
+ * Con `jubilado` "si" quedan solo los de jubilados; con "no", solo los demás; null no filtra.
+ */
+export function productosElegibles(
+  productos: Producto[],
+  neto: number,
+  plazo: number,
+  jubilado: Solicitud["jubilado"] = null,
+): Producto[] {
+  return productos.filter(
+    (p) =>
+      p.plazoMeses === plazo &&
+      enRangoIngreso(neto, p) &&
+      (jubilado === null || esProductoJubilado(p) === (jubilado === "si")),
+  );
 }
 
-/** Cifras de un producto para el monto que pide el cliente, y lo que impide ofrecerlo. */
-export function evaluarOferta(s: Solicitud, producto: Producto, neto: number, p: ParametrosCotizacion): Oferta {
+/**
+ * Monto cliente calculado de un producto: ingreso neto × multiplicador de su perfil.
+ * No se topa con el máximo del producto: si lo supera, `evaluarOferta` lo marca como impedimento.
+ */
+export function montoCalculado(producto: Producto, neto: number): number {
+  return neto * producto.multiplicador;
+}
+
+/**
+ * Cifras de un producto para el monto dado, y lo que impide ofrecerlo.
+ * `neto` es el ingreso de cálculo del tipo (el neto, o el bruto en DD; ver `ingresoBase`).
+ */
+export function evaluarOferta(
+  s: Solicitud,
+  producto: Producto,
+  neto: number,
+  p: ParametrosCotizacion,
+  monto: number = s.montoCliente,
+  ingresoBase: IngresoBase = "neto",
+): Oferta {
   if (!producto.plazoMeses) throw new Error(`El producto "${producto.etiqueta}" no tiene plazo.`);
   const conPlazo = { ...producto, plazoMeses: producto.plazoMeses };
-  const cuota = cuotaMensual(s.montoCliente, producto.tasaAnual, producto.plazoMeses);
+  const cuota = cuotaMensual(monto, producto.tasaAnual, producto.plazoMeses);
   const relacion = cuota / neto;
+  // Límite cuota / neto del producto (`nivel_endeudamiento` en Supabase); si falta, el del tipo.
+  const limite = producto.nivelEndeudamiento ?? p.relacionCuotaMax;
   const montoMaximoSugerido = Math.min(
-    montoParaCuota(neto * p.relacionCuotaMax, producto.tasaAnual, producto.plazoMeses),
+    montoParaCuota(neto * limite, producto.tasaAnual, producto.plazoMeses),
     producto.montoMaximo,
   );
 
   const impedimentos: string[] = [];
-  if (s.montoCliente > producto.montoMaximo)
+  if (!(monto > 0)) impedimentos.push("El monto calculado es 0.");
+  if (monto > producto.montoMaximo)
     impedimentos.push(`El monto supera el máximo del producto (${formatoMoneda(producto.montoMaximo)}).`);
-  if (relacion > p.relacionCuotaMax)
+  if (monto < s.saldoActual)
+    impedimentos.push(`El monto no cubre el saldo actual (${formatoMoneda(s.saldoActual)}).`);
+  if (relacion > limite)
     impedimentos.push(
-      `La cuota es el ${formatoPorcentaje(relacion)} del ingreso neto (máximo ${formatoPorcentaje(p.relacionCuotaMax)}).`,
+      `La cuota es el ${formatoPorcentaje(relacion)} del ingreso ${ingresoBase} (máximo ${formatoPorcentaje(limite)}).`,
     );
 
   return {
     producto: conPlazo,
+    montoCliente: monto,
     cuotaMensual: cuota,
     totalAPagar: cuota * producto.plazoMeses,
     relacionCuotaIngreso: relacion,
@@ -123,33 +179,93 @@ export function ordenarOfertas(ofertas: Oferta[]): Oferta[] {
 // Cálculo completo
 // ---------------------------------------------------------------
 
-/** Cálculo común. Supone que `validarBase(s)` no devolvió errores. */
+/**
+ * Cálculo común. Supone que `validarBase(s, montoIngresado)` no devolvió errores.
+ * Con `montoIngresado` se usa el monto que escribió el usuario; si no, cada producto
+ * usa su `montoCalculado` (ingreso × multiplicador).
+ * `ingresoBase` elige el ingreso de todos los cálculos: el neto (por defecto) o el bruto (DD).
+ */
 export function calcularBase(
   s: Solicitud,
   p: ParametrosCotizacion,
   calcularNeto: CalculoIngresoNeto = ingresoNetoPanama,
+  montoIngresado = false,
+  ingresoBase: IngresoBase = "neto",
 ): Resultado {
   const ingreso = calcularNeto(s.ingresoBruto);
-  if (!(ingreso.neto > 0)) throw new Error("El ingreso neto calculado no es mayor que 0.");
+  const base = ingresoBase === "bruto" ? ingreso.bruto : ingreso.neto;
+  if (!(base > 0)) throw new Error(`El ingreso ${ingresoBase} no es mayor que 0.`);
   if (!s.plazo) throw new Error("Falta el plazo.");
 
   const ofertas = ordenarOfertas(
-    productosElegibles(s.productos, ingreso.neto, s.plazo).map((prod) => evaluarOferta(s, prod, ingreso.neto, p)),
+    productosElegibles(s.productos, base, s.plazo, s.jubilado).map((prod) =>
+      evaluarOferta(s, prod, base, p, montoIngresado ? s.montoCliente : montoCalculado(prod, base), ingresoBase),
+    ),
   );
   const sugerida = ofertas[0] && ofertas[0].impedimentos.length === 0 ? ofertas[0] : null;
   const referencia = sugerida ?? ofertas[0];
+  const montoCliente = montoIngresado ? s.montoCliente : (referencia?.montoCliente ?? 0);
 
   return {
     fecha: new Date(),
     solicitud: s,
     parametros: p,
     ingreso,
+    ingresoBase,
+    ingresoCalculo: base,
     categoria: referencia
       ? { perfil: referencia.producto.perfil, rangoIngreso: referencia.producto.rangoIngreso }
       : null,
     sugerida,
     alternativas: sugerida ? ofertas.slice(1) : ofertas,
-    montoAEntregar: s.montoCliente - s.saldoActual,
+    montoIngresado,
+    montoCliente,
+    montoAEntregar: montoCliente - s.saldoActual,
+    subtotal: null,
+    comisionInstacredit: null,
+    itbms: null,
+    saldoPagare: null,
+    cuotaInicial: null,
+    letraMaxima: null,
+  };
+}
+
+/**
+ * Agrega al resultado:
+ *   - el subtotal (ver `calcularSubtotal`);
+ *   - la comisión Instacredit = (subtotal − saldo actual) × `comisionDesembolso` del producto
+ *     sugerido (o de la primera opción);
+ *   - el ITBMS = (comisión del promotor + comisión Instacredit) × `TASA_ITBMS`;
+ *   - el saldo pagaré = subtotal + ITBMS + comisión Instacredit;
+ *   - la cuota inicial = cuota fija del saldo pagaré con la tasa y el plazo del producto
+ *     (en Excel: =-PAGO(tasa/12, plazo, saldo pagaré, 0, 0)) + el `seguro` del producto (monto fijo).
+ */
+export function conSubtotal(r: Resultado, comisionPromotor: number): Resultado {
+  const s = r.solicitud;
+  const subtotal = calcularSubtotal(s, r.montoCliente, comisionPromotor);
+  const producto = (r.sugerida ?? r.alternativas[0])?.producto;
+  const comisionInstacredit = producto ? (subtotal.total - s.saldoActual) * producto.comisionDesembolso : null;
+  if (!producto || comisionInstacredit === null)
+    return { ...r, subtotal, comisionInstacredit, itbms: null, saldoPagare: null, cuotaInicial: null };
+  const itbms = (subtotal.promotor + comisionInstacredit) * TASA_ITBMS;
+  const saldoPagare = subtotal.total + itbms + comisionInstacredit;
+  const cuotaInicial = cuotaMensual(saldoPagare, producto.tasaAnual, producto.plazoMeses) + producto.seguro;
+  return { ...r, subtotal, comisionInstacredit, itbms, saldoPagare, cuotaInicial };
+}
+
+/**
+ * Subtotal: monto cliente + saldo actual + notaría + comisión del promotor independiente
+ * (monto cliente × `comisionPromotor` si tiene promotor; 0 si no).
+ */
+export function calcularSubtotal(s: Solicitud, montoCliente: number, comisionPromotor: number): Subtotal {
+  const promotor = s.promotorIndependiente === "si" ? montoCliente * comisionPromotor : 0;
+  const notaria = COSTO_NOTARIA;
+  return {
+    montoCliente,
+    saldoActual: s.saldoActual,
+    notaria,
+    promotor,
+    total: montoCliente + s.saldoActual + notaria + promotor,
   };
 }
 
@@ -159,13 +275,15 @@ export function reglasBase(
   nombre: string,
   parametros: ParametrosCotizacion,
   ingresoNeto: CalculoIngresoNeto = ingresoNetoPanama,
+  montoIngresado = false,
 ): ReglasCotizacion {
   return {
     codigo,
     nombre,
     parametros,
     ingresoNeto,
-    validar: validarBase,
-    calcular: (s) => calcularBase(s, parametros, ingresoNeto),
+    montoIngresado,
+    validar: (s) => validarBase(s, montoIngresado),
+    calcular: (s) => calcularBase(s, parametros, ingresoNeto, montoIngresado),
   };
 }

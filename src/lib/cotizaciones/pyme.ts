@@ -18,6 +18,8 @@ export const PYME: ReglasCotizacion = {
   nombre: "PYME",
   parametros: PARAMETROS,
   ingresoNeto: INGRESO_NETO,
-  validar: (s) => validarBase(s),
-  calcular: (s) => calcularBase(s, PARAMETROS, INGRESO_NETO),
+  // PYME es el único tipo en que el usuario escribe el "Monto cliente".
+  montoIngresado: true,
+  validar: (s) => validarBase(s, true),
+  calcular: (s) => calcularBase(s, PARAMETROS, INGRESO_NETO, true),
 };
