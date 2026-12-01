@@ -13,7 +13,10 @@ const PARAMETROS: ParametrosCotizacion = { ...PARAMETROS_BASE };
 /** Ingreso neto a partir del bruto: hoy, descuentos de ley de Panamá. */
 const INGRESO_NETO: CalculoIngresoNeto = ingresoNetoPanama;
 
-/** Plazos del select "Plazo" (meses): fijos, porque los productos DD de Supabase no traen plazo. */
+/**
+ * Plazos del select "Plazo" (meses): fijos, porque los productos DD de Supabase no traen plazo.
+ * El plazo elegido solo se usa para la cuota; no filtra productos (ver `calcular`).
+ */
 const PLAZOS = [12, 24, 36, 72];
 
 export const DD: ReglasCotizacion = {
@@ -23,5 +26,8 @@ export const DD: ReglasCotizacion = {
   ingresoNeto: INGRESO_NETO,
   plazos: PLAZOS,
   validar: (s) => validarBase(s),
-  calcular: (s) => calcularBase(s, PARAMETROS, INGRESO_NETO),
+  // El plazo del producto no cuenta para elegirlo: todos los productos del tipo se evalúan
+  // (por rango de ingreso neto y monto) con el plazo que pide el cliente.
+  calcular: (s) =>
+    calcularBase({ ...s, productos: s.productos.map((p) => ({ ...p, plazoMeses: s.plazo })) }, PARAMETROS, INGRESO_NETO),
 };
