@@ -27,6 +27,8 @@ type Props = {
   productos: EstadoProductos;
   /** Cálculo del ingreso neto del tipo de cotización elegido. */
   calcularNeto: CalculoIngresoNeto;
+  /** Plazos fijos del tipo de cotización (meses); si no hay, salen de los productos. */
+  plazosFijos?: number[];
   onReintentarProductos: () => void;
   onChange: (datos: DatosFormulario) => void;
   onCalcular: () => void;
@@ -148,6 +150,7 @@ export default function Formulario({
   datos,
   productos,
   calcularNeto,
+  plazosFijos,
   onReintentarProductos,
   onChange,
   onCalcular,
@@ -167,12 +170,15 @@ export default function Formulario({
   const aEntregar = Number(datos.montoCliente) - saldo;
   const montosCompletos = positivo(datos.ingresoBruto) && positivo(datos.montoCliente) && !montoNoCubreSaldo;
 
-  // Plazos: valores distintos de la columna plazo de los productos del tipo elegido.
-  // El producto no se elige: se sugiere en el resultado según el ingreso neto y el plazo.
+  // Plazos: los fijos del tipo (p. ej. DD) o, si no tiene, los valores distintos de la
+  // columna plazo de sus productos. El producto no se elige: se sugiere en el resultado
+  // según el ingreso neto y el plazo.
   const lista = productos.estado === "listo" ? productos.productos : [];
-  const plazos = [...new Set(lista.map((p) => p.plazoMeses).filter((p): p is number => p !== null))].sort((a, b) => a - b);
-  const estadoLista =
-    productos.estado === "cargando" ? "Cargando…" : productos.estado === "error" ? "No se pudieron cargar" : null;
+  const plazos =
+    plazosFijos ?? [...new Set(lista.map((p) => p.plazoMeses).filter((p): p is number => p !== null))].sort((a, b) => a - b);
+  const estadoLista = plazosFijos
+    ? null
+    : productos.estado === "cargando" ? "Cargando…" : productos.estado === "error" ? "No se pudieron cargar" : null;
 
   return (
     <form
@@ -256,7 +262,7 @@ export default function Formulario({
             opciones={plazos.map((p) => ({ valor: String(p), texto: `${p} meses` }))}
             invalido={marcar && !datos.plazo}
             estado={estadoLista ?? (plazos.length ? null : "Sin plazos para este tipo")}
-            ocupado={productos.estado === "cargando"}
+            ocupado={!plazosFijos && productos.estado === "cargando"}
             ayuda="El producto se sugiere con este plazo y el ingreso neto"
           />
           <Selector

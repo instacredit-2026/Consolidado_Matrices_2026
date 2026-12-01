@@ -216,6 +216,7 @@ function Evaluacion() {
               datos={datos}
               productos={productos}
               calcularNeto={reglasDe(tipo ?? "").ingresoNeto}
+              plazosFijos={reglasDe(tipo ?? "").plazos}
               onReintentarProductos={() => setRecargaProductos((n) => n + 1)}
               onChange={cambiar} onCalcular={onCalcular} onLimpiar={limpiar} errores={errores} />
           </div>

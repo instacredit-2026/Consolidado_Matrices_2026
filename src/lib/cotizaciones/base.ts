@@ -40,6 +40,8 @@ export type ReglasCotizacion = {
   parametros: ParametrosCotizacion;
   /** Cómo se obtiene el ingreso neto a partir del bruto (ver ./ingresoNeto.ts). */
   ingresoNeto: CalculoIngresoNeto;
+  /** Plazos fijos (meses) del select "Plazo". Si falta, salen de los productos de Supabase. */
+  plazos?: number[];
   validar: (s: Solicitud) => string[];
   calcular: (s: Solicitud) => Resultado;
 };
