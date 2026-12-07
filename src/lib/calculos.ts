@@ -45,6 +45,11 @@ export type Solicitud = {
    * `montoIngresado` (PYME); en los demás el monto se calcula por producto.
    */
   montoCliente: number;
+  /**
+   * Id del producto que eligió el usuario en el select "Producto". null (o un id que no está
+   * entre los elegibles) = se usa el sugerido por defecto (ver `ordenarOfertas`).
+   */
+  productoElegido?: string | null;
 };
 
 /** Categorización del cliente: el perfil y el rango de ingreso neto en que cae. */
@@ -66,6 +71,18 @@ export type Oferta = {
   montoMaximoSugerido: number;
   /** Por qué no se puede ofrecer tal como se pidió; vacío = se puede ofrecer. */
   impedimentos: string[];
+};
+
+/** Asistencia que se suma a la cuota inicial, con su desglose (ver `calcularAsistencia` en base.ts). */
+export type Asistencia = {
+  /** Saldo pagaré × 1.5 / 1000. */
+  costoVida: number;
+  /** (Cuota inicial − seguro) × 2.67 / 100. */
+  costoDesempleo: number;
+  /** Costo de vida + costo desempleo + 1.71. */
+  subtotal: number;
+  /** Subtotal × 0.05 + subtotal: lo que se suma a la cuota inicial. */
+  total: number;
 };
 
 /** Subtotal de la operación (no se muestra en pantalla). */
@@ -120,10 +137,15 @@ export type Resultado = {
   /**
    * Cuota inicial = cuota fija (amortización francesa) del saldo pagaré con la tasa y el plazo
    * del producto sugerido (o de la primera opción), más su `seguro` (monto fijo).
-   * Excel: =-PAGO(tasa/12, plazo, saldo pagaré, 0, 0) + seguro.
-   * Reemplaza la "Cuota mensual" en pantalla. null si no hay saldo pagaré (hoy la calculan PV y DD).
+   * Excel: =-PAGO(tasa/12, plazo, saldo pagaré, 0, 0) + seguro; más la `asistencia`
+   * (en DD, la comisión de la empresa se aplica antes de sumar la asistencia).
+   * Reemplaza la "Cuota mensual" en pantalla. null si no hay saldo pagaré (hoy la calculan PV, DD, EP y PYME).
    */
   cuotaInicial: number | null;
+  /** Cuota fija del saldo pagaré, sin seguro ni asistencia (=-PAGO(tasa/12, plazo, saldo pagaré)). null si no hay saldo pagaré. */
+  cuotaPagare: number | null;
+  /** Asistencia sumada a la cuota inicial y su desglose (ver `calcularAsistencia` en base.ts). null si no hay cuota inicial. */
+  asistencia: Asistencia | null;
   /** Letra máxima según la entidad = ingreso bruto × % de la entidad (DD). null en los demás tipos. */
   letraMaxima: number | null;
 };

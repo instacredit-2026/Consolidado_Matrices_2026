@@ -47,7 +47,9 @@ export default function Resultado({ r }: { r: R }) {
       {/* ---- Producto sugerido ---- */}
       {sugerida ? (
         <div className="ic-hero-stat ic-sugerencia">
-          <p className="ic-hero-stat__label">Producto sugerido</p>
+          <p className="ic-hero-stat__label">
+            {r.solicitud.productoElegido === sugerida.producto.id ? "Producto elegido" : "Producto sugerido"}
+          </p>
           <p className="ic-sugerencia__nombre">{sugerida.producto.etiqueta}</p>
           <p className="ic-note">
             Tasa {formatoPorcentaje(sugerida.producto.tasaAnual, 2)} anual · {sugerida.producto.plazoMeses} meses
@@ -90,7 +92,23 @@ export default function Resultado({ r }: { r: R }) {
           <Dato etiqueta="Monto máx. sugerido" valor={formatoMoneda(sugerida.montoMaximoSugerido)} />
           <Dato etiqueta="Máx. total permitido" valor={formatoMoneda(sugerida.producto.montoMaximo)} />
           {/* Total a pagar = saldo pagaré en los tipos que lo calculan (PV, DD); si no, cuota × plazo. */}
-          <Dato etiqueta="Total a pagar" valor={formatoMoneda(r.saldoPagare ?? sugerida.totalAPagar)} />        </dl>
+          <Dato etiqueta="Total a pagar" valor={formatoMoneda(r.saldoPagare ?? sugerida.totalAPagar)} />
+        </dl>
+      )}
+
+      {/* ---- Desglose de la cuota: cuota del saldo pagaré, seguro y asistencia ---- */}
+      {sugerida && r.cuotaPagare !== null && r.asistencia && (
+        <div>
+          <p className="ic-hero-stat__label ic-alternativas__titulo">Cuota y asistencia</p>
+          <dl className="ic-stats">
+            <Dato etiqueta="Cuota saldo pagaré" valor={formatoMoneda(r.cuotaPagare)} />
+            <Dato etiqueta="Seguro" valor={formatoMoneda(sugerida.producto.seguro)} />
+            <Dato etiqueta="Costo de vida" valor={formatoMoneda(r.asistencia.costoVida)} />
+            <Dato etiqueta="Costo desempleo" valor={formatoMoneda(r.asistencia.costoDesempleo)} />
+            <Dato etiqueta="Subtotal asistencia" valor={formatoMoneda(r.asistencia.subtotal)} />
+            <Dato etiqueta="Asistencia" valor={formatoMoneda(r.asistencia.total)} />
+          </dl>
+        </div>
       )}
 
       {/* ---- Otras opciones del mismo rango y plazo ---- */}

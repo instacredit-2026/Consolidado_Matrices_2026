@@ -95,6 +95,20 @@ export const COSTO_NOTARIA = 4;
 /** ITBMS (7 %): se aplica a la comisión del promotor + la comisión Instacredit. Común a todos los tipos. */
 export const TASA_ITBMS = 0.07;
 
+/**
+ * Asistencia que se suma a la cuota inicial. Común a todos los tipos (ver `calcularAsistencia` en base.ts):
+ *   costo de vida = saldo pagaré × `costoVidaPorMil` / 1000;
+ *   costo desempleo = (cuota inicial − seguro) × `costoDesempleo`;
+ *   subtotal = costo de vida + costo desempleo + `cargoFijo`;
+ *   asistencia = subtotal × `recargo` + subtotal.
+ */
+export const ASISTENCIA = {
+  costoVidaPorMil: 1.5,
+  costoDesempleo: 0.0267,
+  cargoFijo: 1.71,
+  recargo: 0.05,
+} as const;
+
 export const UMBRALES = {
   /**
    * Relación cuota / ingreso neto aceptable (0.40 = 40 %). Un producto cuya cuota

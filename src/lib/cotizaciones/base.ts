@@ -10,7 +10,7 @@
  * del cliente cuyo rango de ingreso neto contiene su neto. Cada uno se evalúa
  * con el monto cliente; se sugiere el mejor que se pueda ofrecer (ver `ordenarOfertas`).
  */
-import { COSTO_NOTARIA, TASA_ITBMS, UMBRALES, type Producto } from "@/config/matriz";
+import { ASISTENCIA, COSTO_NOTARIA, TASA_ITBMS, UMBRALES, type Producto } from "@/config/matriz";
 import {
   cuotaMensual,
   enRangoIngreso,
@@ -24,6 +24,7 @@ import {
   type Solicitud,
   type IngresoBase,
   type Subtotal,
+  type Asistencia,
 } from "@/lib/calculos";
 import { ingresoNetoPanama, type CalculoIngresoNeto } from "./ingresoNeto";
 
@@ -175,6 +176,15 @@ export function ordenarOfertas(ofertas: Oferta[]): Oferta[] {
   );
 }
 
+/**
+ * Si el usuario eligió un producto (select "Producto") y está entre las ofertas, lo pone primero:
+ * pasa a ser el sugerido (o, si tiene impedimentos, la primera opción). Si no, deja el orden.
+ */
+export function priorizarElegido(ofertas: Oferta[], productoElegido?: string | null): Oferta[] {
+  const i = productoElegido ? ofertas.findIndex((o) => o.producto.id === productoElegido) : -1;
+  return i > 0 ? [ofertas[i], ...ofertas.slice(0, i), ...ofertas.slice(i + 1)] : ofertas;
+}
+
 // ---------------------------------------------------------------
 // Cálculo completo
 // ---------------------------------------------------------------
@@ -197,14 +207,23 @@ export function calcularBase(
   if (!(base > 0)) throw new Error(`El ingreso ${ingresoBase} no es mayor que 0.`);
   if (!s.plazo) throw new Error("Falta el plazo.");
 
-  const ofertas = ordenarOfertas(
-    productosElegibles(s.productos, base, s.plazo, s.jubilado).map((prod) =>
-      evaluarOferta(s, prod, base, p, montoIngresado ? s.montoCliente : montoCalculado(prod, base), ingresoBase),
+  // Monto de cada producto: el escrito (PYME) o, si aún no hay, su monto al cliente;
+  // en los demás tipos, ingreso × multiplicador.
+  const montoEscrito = montoIngresado && s.montoCliente > 0;
+  const montoDe = (prod: Producto) =>
+    montoEscrito ? s.montoCliente : montoIngresado ? prod.montoMaximo : montoCalculado(prod, base);
+
+  const ofertas = priorizarElegido(
+    ordenarOfertas(
+      productosElegibles(s.productos, base, s.plazo, s.jubilado).map((prod) =>
+        evaluarOferta(s, prod, base, p, montoDe(prod), ingresoBase),
+      ),
     ),
+    s.productoElegido,
   );
   const sugerida = ofertas[0] && ofertas[0].impedimentos.length === 0 ? ofertas[0] : null;
   const referencia = sugerida ?? ofertas[0];
-  const montoCliente = montoIngresado ? s.montoCliente : (referencia?.montoCliente ?? 0);
+  const montoCliente = montoEscrito ? s.montoCliente : (referencia?.montoCliente ?? 0);
 
   return {
     fecha: new Date(),
@@ -226,6 +245,8 @@ export function calcularBase(
     itbms: null,
     saldoPagare: null,
     cuotaInicial: null,
+    cuotaPagare: null,
+    asistencia: null,
     letraMaxima: null,
   };
 }
@@ -238,7 +259,8 @@ export function calcularBase(
  *   - el ITBMS = (comisión del promotor + comisión Instacredit) × `TASA_ITBMS`;
  *   - el saldo pagaré = subtotal + ITBMS + comisión Instacredit;
  *   - la cuota inicial = cuota fija del saldo pagaré con la tasa y el plazo del producto
- *     (en Excel: =-PAGO(tasa/12, plazo, saldo pagaré, 0, 0)) + el `seguro` del producto (monto fijo).
+ *     (en Excel: =-PAGO(tasa/12, plazo, saldo pagaré, 0, 0)) + el `seguro` del producto (monto fijo)
+ *     + la asistencia (ver `calcularAsistencia`).
  */
 export function conSubtotal(r: Resultado, comisionPromotor: number): Resultado {
   const s = r.solicitud;
@@ -246,11 +268,37 @@ export function conSubtotal(r: Resultado, comisionPromotor: number): Resultado {
   const producto = (r.sugerida ?? r.alternativas[0])?.producto;
   const comisionInstacredit = producto ? (subtotal.total - s.saldoActual) * producto.comisionDesembolso : null;
   if (!producto || comisionInstacredit === null)
-    return { ...r, subtotal, comisionInstacredit, itbms: null, saldoPagare: null, cuotaInicial: null };
+    return {
+      ...r,
+      subtotal,
+      comisionInstacredit,
+      itbms: null,
+      saldoPagare: null,
+      cuotaInicial: null,
+      cuotaPagare: null,
+      asistencia: null,
+    };
   const itbms = (subtotal.promotor + comisionInstacredit) * TASA_ITBMS;
   const saldoPagare = subtotal.total + itbms + comisionInstacredit;
-  const cuotaInicial = cuotaMensual(saldoPagare, producto.tasaAnual, producto.plazoMeses) + producto.seguro;
-  return { ...r, subtotal, comisionInstacredit, itbms, saldoPagare, cuotaInicial };
+  // Cuota del saldo pagaré sin seguro: es la "cuota inicial − seguro" del costo desempleo.
+  const cuotaPagare = cuotaMensual(saldoPagare, producto.tasaAnual, producto.plazoMeses);
+  const asistencia = calcularAsistencia(saldoPagare, cuotaPagare);
+  const cuotaInicial = cuotaPagare + producto.seguro + asistencia.total;
+  return { ...r, subtotal, comisionInstacredit, itbms, saldoPagare, cuotaInicial, cuotaPagare, asistencia };
+}
+
+/**
+ * Asistencia que se suma a la cuota inicial (valores en `ASISTENCIA`, matriz.ts):
+ *   costo de vida = saldo pagaré × 1.5 / 1000;
+ *   costo desempleo = (cuota inicial − seguro) × 2.67 / 100;
+ *   subtotal asistencia = costo de vida + costo desempleo + 1.71;
+ *   asistencia = subtotal asistencia × 0.05 + subtotal asistencia.
+ */
+export function calcularAsistencia(saldoPagare: number, cuotaSinSeguro: number): Asistencia {
+  const costoVida = (saldoPagare * ASISTENCIA.costoVidaPorMil) / 1000;
+  const costoDesempleo = cuotaSinSeguro * ASISTENCIA.costoDesempleo;
+  const subtotal = costoVida + costoDesempleo + ASISTENCIA.cargoFijo;
+  return { costoVida, costoDesempleo, subtotal, total: subtotal * ASISTENCIA.recargo + subtotal };
 }
 
 /**

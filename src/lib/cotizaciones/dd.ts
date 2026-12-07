@@ -81,9 +81,12 @@ export const DD: ReglasCotizacion = {
     );
     // Letra máxima = ingreso bruto × % de la entidad (pública 35 %, privada 20 %).
     const letraMaxima = s.entidad ? r.ingreso.bruto * LETRA_MAXIMA_ENTIDAD[s.entidad] : null;
-    // La cuota inicial de DD incluye la comisión de la empresa. Mientras falte el % (vista previa
-    // del formulario) se deja la cuota inicial base.
-    const cuotaInicial = calcularComisionEmpresa(r.cuotaInicial, s.comisionEmpresa) ?? r.cuotaInicial;
-    return { ...r, letraMaxima, cuotaInicial };
+    // La cuota inicial de DD incluye la comisión de la empresa, aplicada a la cuota sin asistencia;
+    // la asistencia se suma al final. Mientras falte el % (vista previa del formulario) se deja
+    // la cuota inicial base.
+    if (r.cuotaInicial === null || r.asistencia === null) return { ...r, letraMaxima };
+    const sinAsistencia = r.cuotaInicial - r.asistencia.total;
+    const conComision = calcularComisionEmpresa(sinAsistencia, s.comisionEmpresa) ?? sinAsistencia;
+    return { ...r, letraMaxima, cuotaInicial: conComision + r.asistencia.total };
   },
 };

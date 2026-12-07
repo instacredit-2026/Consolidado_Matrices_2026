@@ -22,6 +22,7 @@ const INICIAL: DatosFormulario = {
   montoCliente: "",
   comisionEmpresa: "",
   entidad: "",
+  producto: "",
 };
 
 /** Por debajo de este ancho el resultado queda debajo del formulario. */
@@ -39,9 +40,50 @@ const aSolicitud = (d: DatosFormulario, productos: Producto[], tipo: CodigoTipoC
   // El usuario escribe el % como entero (10 = 10 %); se guarda como decimal (0.1).
   comisionEmpresa: d.comisionEmpresa.trim() === "" ? null : Number(d.comisionEmpresa) / 100,
   entidad: d.entidad || null,
+  productoElegido: d.producto || null,
 });
 
-const mensajeError = (e: unknown) =>
+/** TEMPORAL: muestra en la consola todas las variables del cálculo. Borrar cuando ya no se necesite. */
+function imprimirCalculo(r: R) {
+  const s = r.solicitud;
+  const oferta = r.sugerida ?? r.alternativas[0] ?? null;
+  const p = oferta?.producto ?? null;
+  console.log(`Cálculo ${s.tipoCotizacion} — producto: ${p?.etiqueta ?? "(ninguno)"}`);
+  console.table({
+    "Ingreso bruto": r.ingreso.bruto,
+    "Ingreso neto": r.ingreso.neto,
+    [`Ingreso de cálculo (${r.ingresoBase})`]: r.ingresoCalculo,
+    "Plazo (meses)": p?.plazoMeses ?? s.plazo,
+    "Tasa anual": p?.tasaAnual ?? null,
+    "Multiplicador": p?.multiplicador ?? null,
+    "Monto al cliente (máx. producto)": p?.montoMaximo ?? null,
+    "Nivel de endeudamiento": p?.nivelEndeudamiento ?? null,
+    "Comisión de desembolso": p?.comisionDesembolso ?? null,
+    "Seguro": p?.seguro ?? null,
+    "Monto cliente": r.montoCliente,
+    "Saldo actual": s.saldoActual,
+    "Notaría": r.subtotal?.notaria ?? null,
+    "Promotor": r.subtotal?.promotor ?? null,
+    "Subtotal": r.subtotal?.total ?? null,
+    "Comisión Instacredit": r.comisionInstacredit,
+    "ITBMS": r.itbms,
+    "Saldo pagaré": r.saldoPagare,
+    "Cuota sobre monto cliente": oferta?.cuotaMensual ?? null,
+    "Cuota / ingreso": oferta?.relacionCuotaIngreso ?? null,
+    "Cuota saldo pagaré": r.cuotaPagare,
+    "Costo de vida": r.asistencia?.costoVida ?? null,
+    "Costo desempleo": r.asistencia?.costoDesempleo ?? null,
+    "Subtotal asistencia": r.asistencia?.subtotal ?? null,
+    "Asistencia": r.asistencia?.total ?? null,
+    "Cuota inicial": r.cuotaInicial,
+    "Monto a entregar": r.montoAEntregar,
+    "% comisión empresa": s.comisionEmpresa,
+    "Letra máxima": r.letraMaxima,
+  });
+  if (oferta?.impedimentos.length) console.log("Impedimentos:", oferta.impedimentos);
+}
+
+const mensajeError =(e: unknown) =>
   e instanceof Error ? e.message : String((e as { message?: unknown })?.message ?? e);
 
 const desplazamiento = (): ScrollBehavior =>
@@ -112,28 +154,47 @@ function Evaluacion() {
   }, [tipo, recargaProductos]);
   const listaProductos = productos.estado === "listo" ? productos.productos : [];
 
-  // Tras el primer intento, la validación se recalcula en cada cambio (en línea).
-  const errores = intentado ? validar(aSolicitud(datos, listaProductos, tipo)) : [];
-
   // Solo algunos tipos (PYME) piden el monto; en los demás se calcula con el neto y el plazo.
   const reglas = reglasDe(tipo ?? "");
   const montoIngresado = Boolean(reglas.montoIngresado);
   // "Jubilado" solo se pregunta si el tipo tiene productos de jubilados.
   const preguntaJubilado = hayProductosJubilado(listaProductos);
+  const puedePrever =
+    Number(datos.ingresoBruto) > 0 &&
+    Boolean(datos.plazo) &&
+    (!preguntaJubilado || Boolean(datos.jubilado)) &&
+    productos.estado === "listo";
+
+  // PYME: mientras el usuario no escriba el monto cliente, vale el monto al cliente
+  // (`monto_al_cliente`) del producto sugerido o elegido. Se puede editar.
+  let montoPorDefecto: number | null = null;
+  if (montoIngresado && datos.montoCliente.trim() === "" && puedePrever) {
+    try {
+      const sinMonto = calcular(aSolicitud(datos, listaProductos, tipo));
+      montoPorDefecto = sinMonto.montoCliente > 0 ? sinMonto.montoCliente : null;
+    } catch {
+      montoPorDefecto = null;
+    }
+  }
+  // Datos con el monto por defecto ya puesto: son los que se muestran, validan y calculan.
+  const efectivos: DatosFormulario =
+    montoPorDefecto !== null ? { ...datos, montoCliente: String(montoPorDefecto) } : datos;
+
+  // Tras el primer intento, la validación se recalcula en cada cambio (en línea).
+  const errores = intentado ? validar(aSolicitud(efectivos, listaProductos, tipo)) : [];
 
   // Vista previa en el formulario: con el ingreso y el plazo ya se sabe el producto sugerido
   // y, salvo en PYME, el monto cliente calculado.
+  // `opciones` es el cálculo sin elección del usuario: da la lista del select "Producto" en su
+  // orden de preferencia y el producto sugerido por defecto.
   let previa: R | null = null;
-  if (
-    Number(datos.ingresoBruto) > 0 &&
-    datos.plazo &&
-    (!preguntaJubilado || datos.jubilado) &&
-    productos.estado === "listo"
-  ) {
+  let opciones: R | null = null;
+  if (puedePrever) {
     try {
-      previa = calcular(aSolicitud(datos, listaProductos, tipo));
+      opciones = calcular(aSolicitud({ ...efectivos, producto: "" }, listaProductos, tipo));
+      previa = datos.producto ? calcular(aSolicitud(efectivos, listaProductos, tipo)) : opciones;
     } catch {
-      previa = null;
+      previa = opciones = null;
     }
   }
 
@@ -147,15 +208,18 @@ function Evaluacion() {
       ...(preguntaJubilado ? [datos.jubilado] : []),
       ...(pideEmpresa ? [datos.comisionEmpresa.trim(), datos.entidad] : []),
     ].filter(Boolean).length +
-    [datos.ingresoBruto, ...(montoIngresado ? [datos.montoCliente] : [])].filter((v) => Number(v) > 0).length;
+    [datos.ingresoBruto, ...(montoIngresado ? [efectivos.montoCliente] : [])].filter((v) => Number(v) > 0).length;
 
   const cambiar = (d: DatosFormulario) => {
-    setDatos(d);
+    // Si el monto sigue siendo el de por defecto (no lo tocó), se guarda vacío para que
+    // siga al producto sugerido o elegido.
+    const monto = montoPorDefecto !== null && d.montoCliente === efectivos.montoCliente ? "" : d.montoCliente;
+    setDatos({ ...d, montoCliente: monto });
     setResultado(null); // evita mostrar un resultado con datos desactualizados
   };
 
   const onCalcular = () => {
-    const solicitud = aSolicitud(datos, listaProductos, tipo);
+    const solicitud = aSolicitud(efectivos, listaProductos, tipo);
     const errs = validar(solicitud);
     setIntentado(true);
     if (errs.length) {
@@ -167,7 +231,9 @@ function Evaluacion() {
       });
       return;
     }
-    setResultado(calcular(solicitud));
+    const r = calcular(solicitud);
+    setResultado(r);
+    imprimirCalculo(r); // TEMPORAL: variables del cálculo en la consola del navegador
     requestAnimationFrame(() => {
       if (window.matchMedia(APILADO).matches) asideRef.current?.scrollIntoView({ behavior: desplazamiento(), block: "start" });
     });
@@ -248,7 +314,8 @@ function Evaluacion() {
         <div className="ic-split">
           <div className="ic-card ic-card--elevated">
             <Formulario
-              datos={datos}
+              datos={efectivos}
+              montoPorDefecto={montoPorDefecto !== null}
               productos={productos}
               calcularNeto={reglas.ingresoNeto}
               plazosFijos={reglas.plazos}
@@ -257,6 +324,7 @@ function Evaluacion() {
               ingresoBase={reglas.ingresoBase ?? "neto"}
               pideEmpresa={pideEmpresa}
               previa={previa}
+              opciones={opciones}
               onReintentarProductos={() => setRecargaProductos((n) => n + 1)}
               onChange={cambiar} onCalcular={onCalcular} onLimpiar={limpiar} errores={errores} />
           </div>

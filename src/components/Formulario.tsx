@@ -29,6 +29,8 @@ export type DatosFormulario = {
   comisionEmpresa: string;
   /** Entidad donde trabaja el cliente. Solo DD. */
   entidad: Entidad | "";
+  /** Id del producto elegido en el select "Producto"; "" = el sugerido por defecto. */
+  producto: string;
 };
 
 /** Productos del tipo de cotización elegido, cargados desde Supabase. */
@@ -46,6 +48,8 @@ type Props = {
   plazosFijos?: number[];
   /** true = el usuario escribe el monto (PYME); false = se calcula y se muestra de solo lectura. */
   montoIngresado: boolean;
+  /** true = el "Monto cliente" escrito es el de por defecto (monto al cliente del producto, PYME). */
+  montoPorDefecto?: boolean;
   /** true si el tipo tiene productos de jubilados: se muestra el select "Jubilado". */
   preguntaJubilado: boolean;
   /** Ingreso con que calcula el tipo: "neto" (por defecto) o "bruto" (DD); solo cambia los textos. */
@@ -54,6 +58,8 @@ type Props = {
   pideEmpresa: boolean;
   /** Cálculo con los datos actuales (producto sugerido y monto); null hasta tener ingreso y plazo. */
   previa: Resultado | null;
+  /** Cálculo sin la elección del usuario: opciones del select "Producto" y el sugerido por defecto. */
+  opciones: Resultado | null;
   onReintentarProductos: () => void;
   onChange: (datos: DatosFormulario) => void;
   onCalcular: () => void;
@@ -122,10 +128,12 @@ type SelectorProps = {
   estado?: string | null;
   ocupado?: boolean;
   ayuda?: string;
+  /** true = sin la opción vacía "Seleccionar…" (siempre hay un valor elegido). */
+  sinVacio?: boolean;
 };
 
 /** Menú desplegable con borde, etiqueta encima y chevrons arriba/abajo. */
-function Selector({ id, etiqueta, valor, onChange, opciones, invalido, estado, ocupado, ayuda }: SelectorProps) {
+function Selector({ id, etiqueta, valor, onChange, opciones, invalido, estado, ocupado, ayuda, sinVacio }: SelectorProps) {
   return (
     <div className={`ic-field ic-field--full ic-field--stack${invalido ? " ic-field--error" : ""}`}>
       <label className="ic-field__label" htmlFor={id}>{etiqueta}</label>
@@ -141,7 +149,7 @@ function Selector({ id, etiqueta, valor, onChange, opciones, invalido, estado, o
           value={valor}
           onChange={(e) => onChange(e.target.value)}
         >
-          <option value="">{estado || "Seleccionar…"}</option>
+          {(!sinVacio || estado) && <option value="">{estado || "Seleccionar…"}</option>}
           {opciones.map((o) => (
             <option key={o.valor} value={o.valor}>{o.texto}</option>
           ))}
@@ -177,10 +185,12 @@ export default function Formulario({
   calcularNeto,
   plazosFijos,
   montoIngresado,
+  montoPorDefecto = false,
   preguntaJubilado,
   ingresoBase,
   pideEmpresa,
   previa,
+  opciones,
   onReintentarProductos,
   onChange,
   onCalcular,
@@ -212,7 +222,13 @@ export default function Formulario({
   // Vista previa del producto sugerido y del monto calculado.
   const hayProductos = Boolean(previa && (previa.sugerida || previa.alternativas.length));
   const referencia = previa ? (previa.sugerida ?? previa.alternativas[0] ?? null) : null;
-  const montoCalculado = !montoIngresado && hayProductos && previa ? previa.montoCliente : null;
+  const montoCalculado = !montoIngresado && hayProductos && previa ? previa.montoCliente : null;  // Select "Producto": todas las opciones del rango y plazo, en orden de preferencia. Por defecto
+  // queda elegido el sugerido (la primera); el usuario puede cambiarlo.
+  const ofertasProducto = opciones ? [...(opciones.sugerida ? [opciones.sugerida] : []), ...opciones.alternativas] : [];
+  const productoPorDefecto = ofertasProducto[0]?.producto.id ?? "";
+  const productoActual = ofertasProducto.some((o) => o.producto.id === datos.producto)
+    ? datos.producto
+    : productoPorDefecto;
   const faltaIngresoOPlazo = preguntaJubilado
     ? "Se calcula al ingresar el ingreso bruto y elegir si es jubilado y el plazo"
     : "Se calcula al ingresar el ingreso bruto y elegir el plazo";
@@ -334,20 +350,25 @@ export default function Formulario({
       <fieldset className="ic-form-group">
         <Paso n={2} titulo="Producto y monto" completo={productoYMontoCompletos} />
         <div className="ic-form-grid">
-          <div className="ic-field ic-field--full ic-field--stack">
-            <span className="ic-field__label" id="producto-etiqueta">Producto sugerido</span>
-            <output
-              className="ic-calculado"
-              htmlFor="ingresoBruto plazo"
-              aria-labelledby="producto-etiqueta"
-              aria-describedby="producto-ayuda"
-              aria-live="polite"
-            >
-              <span className="ic-calculado__valor">{referencia ? referencia.producto.etiqueta : "—"}</span>
-              <span className="ic-calculado__tag">Sugerido</span>
-            </output>
-            <span id="producto-ayuda" className="ic-field__hint">
-              {!previa
+          <Selector
+            id="producto"
+            etiqueta="Producto"
+            valor={productoActual}
+            // Elegir el sugerido deja "" para que siga al sugerido si cambian el ingreso o el plazo.
+            onChange={(v) => set("producto", v === productoPorDefecto ? "" : v)}
+            opciones={ofertasProducto.map((o, i) => ({
+              valor: o.producto.id,
+              texto:
+                `${o.producto.etiqueta} · ${formatoPorcentaje(o.producto.tasaAnual, 2)}` +
+                (i === 0 && opciones?.sugerida ? " (sugerido)" : "") +
+                (o.impedimentos.length ? " — no se puede ofrecer" : ""),
+            }))}
+            sinVacio
+            estado={
+              !previa ? "—" : ofertasProducto.length ? null : "Sin productos para este ingreso y plazo"
+            }
+            ayuda={
+              !previa
                 ? faltaIngresoOPlazo
                 : !referencia
                   ? `No hay productos para este ingreso ${ingresoBase} y plazo`
@@ -355,9 +376,11 @@ export default function Formulario({
                     ? `Tasa ${formatoPorcentaje(previa.sugerida.producto.tasaAnual, 2)} · cuota ${formatoMoneda(previa.cuotaInicial ?? previa.sugerida.cuotaMensual)}`
                     : montoIngresado && !positivo(datos.montoCliente)
                       ? "Escribe el monto cliente para ver la cuota"
-                      : "Ninguno se puede ofrecer: revisa los motivos en el resultado"}
-            </span>
-          </div>
+                      : datos.producto
+                        ? "Este producto no se puede ofrecer: revisa los motivos en el resultado"
+                        : "Ninguno se puede ofrecer: revisa los motivos en el resultado"
+            }
+          />
           <Campo
             id="saldoActual"
             etiqueta="Saldo actual"
@@ -379,7 +402,9 @@ export default function Formulario({
               ayuda={
                 montoNoCubreSaldo
                   ? "Debe cubrir al menos el saldo actual"
-                  : positivo(datos.montoCliente) && saldo > 0
+                  : montoPorDefecto
+                    ? "Monto al cliente del producto; puedes cambiarlo"
+                    : positivo(datos.montoCliente) && saldo > 0
                     ? `El cliente recibe ${formatoMoneda(aEntregar)} tras cancelar el saldo`
                     : "Monto total del préstamo nuevo"
               }
